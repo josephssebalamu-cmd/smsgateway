@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../supabase_client.dart';
 import '../utils/app_logger.dart';
+import '../utils/sms_formatter.dart';
 import 'sim_service.dart';
 import 'ussd_engine.dart';
 
@@ -24,7 +25,7 @@ class SmsReceiverService {
   static bool _isListening = false;
 
   final Telephony _telephony = Telephony.instance;
-  final UssdEngine _engine = UssdEngine();
+  late final UssdEngine _engine = UssdEngine(sendSms: _sendManagedSms);
   final _uuid = const Uuid();
 
   Future<void> start() async {
@@ -37,7 +38,7 @@ class SmsReceiverService {
       listenInBackground: true,
     );
     _isListening = true;
-    AppLogger.instance.success('AgriMarket SMS receiver listening');
+    AppLogger.instance.success('BUY FROM LANGO SMS receiver listening');
   }
 
   String normalizePhone(String phone) {
@@ -56,15 +57,35 @@ class SmsReceiverService {
     return slots.isEmpty ? null : slots.first.subscriptionId;
   }
 
+  Future<String> _gatewayPhone() async {
+    final preferences = await SharedPreferences.getInstance();
+    return preferences.getString('gateway_phone')?.trim() ?? '';
+  }
+
+  bool _isEntryKeyword(String body) {
+    final trimmed = body.trim();
+    final upper = trimmed.toUpperCase();
+    return upper == 'BFL' ||
+        upper == 'BUYFROMLANGO' ||
+        upper.startsWith('BFL ') ||
+        upper.startsWith('BUYFROMLANGO ');
+  }
+
   Future<void> handleMessage(String sender, String body) async {
     final normalizedSender = normalizePhone(sender);
     final sessionId = _uuid.v4();
     int? subscriptionId;
+    String gatewayPhone = '';
 
     try {
       subscriptionId = await _receivingSubscriptionId();
     } catch (error) {
       AppLogger.instance.error('Could not read SMS subscription: $error');
+    }
+    try {
+      gatewayPhone = await _gatewayPhone();
+    } catch (error) {
+      AppLogger.instance.error('Could not read gateway phone: $error');
     }
 
     try {
@@ -73,6 +94,7 @@ class SmsReceiverService {
         'body': body,
         'subscription_id': subscriptionId,
         'session_id': sessionId,
+        'gateway_phone': gatewayPhone,
       });
     } catch (error) {
       AppLogger.instance.error('Could not log inbound SMS: $error');
@@ -82,40 +104,94 @@ class SmsReceiverService {
       'Inbound SMS from $normalizedSender: ${body.length > 60 ? '${body.substring(0, 60)}...' : body}',
     );
 
-    final isTrigger = body.trim().toUpperCase() == 'SGW';
+    final isEntry = _isEntryKeyword(body);
     String? reply;
-    if (!isTrigger) {
+
+    try {
+      reply = await _engine.handleSellerReply(normalizedSender, body);
+    } catch (error) {
+      AppLogger.instance.error('Could not handle seller reply: $error');
+    }
+
+    if (reply == null) {
+      bool hasSession = false;
       try {
-        if (!await _engine.hasActiveSession(normalizedSender)) {
-          AppLogger.instance.info(
-            'SMS ignored; sender has no AgriMarket session',
-          );
-          return;
-        }
+        hasSession = await _engine.hasActiveSession(normalizedSender);
       } catch (error) {
-        AppLogger.instance.error('Could not check AgriMarket session: $error');
-        return;
+        AppLogger.instance.error(
+          'Could not check BUY FROM LANGO session: $error',
+        );
+        reply = UssdEngine.getFriendlyError('ERR_GENERIC');
+      }
+
+      if (reply == null) {
+        if (!hasSession && !isEntry) {
+          reply = '👋 Welcome! Reply BFL to start buying or selling.';
+        } else {
+          try {
+            reply = await _engine.process(normalizedSender, body);
+          } catch (error) {
+            AppLogger.instance.error(
+              'Could not process marketplace SMS: $error',
+            );
+            reply = UssdEngine.getFriendlyError('ERR_GENERIC');
+          }
+        }
       }
     }
 
-    try {
-      reply = await _engine.process(normalizedSender, body);
-    } catch (error) {
-      AppLogger.instance.error('Could not process marketplace SMS: $error');
-      reply = 'Sorry, we could not process your request. Please try again.';
-    }
-
     if (reply == null) return;
+
+    await _sendAndLogReply(
+      to: normalizedSender,
+      message: reply,
+      sessionId: sessionId,
+      subscriptionId: subscriptionId,
+      gatewayPhone: gatewayPhone,
+    );
+  }
+
+  Future<void> _sendManagedSms(String to, String message) async {
+    int? subscriptionId;
+    String gatewayPhone = '';
+    try {
+      subscriptionId = await _receivingSubscriptionId();
+    } catch (_) {}
+    try {
+      gatewayPhone = await _gatewayPhone();
+    } catch (_) {}
+    await _sendAndLogReply(
+      to: normalizePhone(to),
+      message: message,
+      sessionId: _uuid.v4(),
+      subscriptionId: subscriptionId,
+      gatewayPhone: gatewayPhone,
+    );
+  }
+
+  Future<void> _sendAndLogReply({
+    required String to,
+    required String message,
+    required String sessionId,
+    required int? subscriptionId,
+    required String gatewayPhone,
+  }) async {
+    final finalMessage = SmsFormatter.enforceLimit(message);
+    if (finalMessage != message) {
+      AppLogger.instance.error(
+        'Reply truncated before sending to stay within SMS limit.',
+      );
+    }
 
     var status = 'sent';
     String? sendError;
     try {
       await _telephony.sendSms(
-        to: normalizedSender,
-        message: reply,
-        isMultipart: reply.length > 160,
+        to: to,
+        message: finalMessage,
+        isMultipart: false,
       );
-      AppLogger.instance.success('Instant AgriMarket reply sent');
+      AppLogger.instance.success('Instant BUY FROM LANGO reply sent');
     } catch (error) {
       status = 'pending';
       sendError = error.toString();
@@ -124,13 +200,14 @@ class SmsReceiverService {
 
     try {
       await GatewaySupabase.client.from('outbound_sms').insert({
-        'phone': normalizedSender,
-        'message': reply,
+        'phone': to,
+        'message': finalMessage,
         'status': status,
         'attempts': 0,
         'last_error': sendError,
         'session_id': sessionId,
         'reply_to_subscription_id': subscriptionId,
+        'gateway_phone': gatewayPhone,
       });
     } catch (error) {
       AppLogger.instance.error('Could not log outbound SMS: $error');

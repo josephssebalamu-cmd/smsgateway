@@ -46,9 +46,9 @@ class _MessagesScreenState extends State<MessagesScreen>
       final products = await GatewaySupabase.client
           .from('products')
           .select(
-            'id,name,quantity_kg,price_per_kg,status,farmer_phone,created_at',
+            'id,category,name,byproducts,quantity_kg,price_per_kg,unit,ward,subcounty,district,status,farmer_phone',
           )
-          .order('created_at', ascending: false)
+          .order('name')
           .limit(100);
       if (!mounted) return;
       setState(() {
@@ -70,13 +70,13 @@ class _MessagesScreenState extends State<MessagesScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Messages & Market'),
+        title: const Text('BUY FROM LANGO'),
         bottom: TabBar(
           controller: _controller,
           isScrollable: true,
           tabs: const [
             Tab(text: 'Inbound'),
-            Tab(text: 'Outbound'),
+            Tab(text: 'Outbound Queue'),
             Tab(text: 'Market'),
           ],
         ),
@@ -241,6 +241,11 @@ class _MarketList extends StatelessWidget {
           final quantity = (product['quantity_kg'] as num?)?.toString() ?? '0';
           final price = (product['price_per_kg'] as num?)?.toString() ?? '0';
           final available = product['status'] == 'available';
+          final unit = product['unit']?.toString() ?? 'KG';
+          final location =
+              [product['ward'], product['subcounty'], product['district']]
+                  .where((part) => part != null && part.toString().isNotEmpty)
+                  .join(', ');
           return Card(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -251,14 +256,16 @@ class _MarketList extends StatelessWidget {
                   size: 32,
                 ),
                 title: Text(
-                  product['name']?.toString() ?? 'Produce',
+                  '${product['name'] ?? 'Produce'}'
+                  '${product['category'] == null ? '' : ' · ${product['category']}'}',
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 subtitle: Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    '$quantity KG available\n'
-                    '$price UGX per KG\n'
+                    '$quantity $unit available\n'
+                    '$price UGX per $unit\n'
+                    '${location.isEmpty ? '' : 'Location: $location\n'}'
                     'Farmer: ${product['farmer_phone'] ?? 'Unknown'}',
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),

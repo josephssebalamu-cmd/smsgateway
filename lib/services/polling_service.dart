@@ -7,6 +7,12 @@ import '../supabase_client.dart';
 import '../utils/app_logger.dart';
 
 class PollingService {
+  PollingService._();
+
+  static final PollingService instance = PollingService._();
+
+  factory PollingService() => instance;
+
   static final Set<String> _currentlySending = {};
   Timer? _timer;
   Duration _delay = const Duration(seconds: 15);
@@ -19,8 +25,8 @@ class PollingService {
     if (isPolling) return true;
     final initialized = await FlutterBackground.initialize(
       androidConfig: const FlutterBackgroundAndroidConfig(
-        notificationTitle: 'Fasbec SMS gateway',
-        notificationText: 'SMS gateway is polling for outbound messages',
+        notificationTitle: 'BUY FROM LANGO',
+        notificationText: 'Checking the outbound SMS queue',
       ),
     );
     if (!initialized) {

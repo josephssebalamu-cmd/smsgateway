@@ -1,70 +1,61 @@
 import 'package:flutter/material.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:receive_sms/receive_sms.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../services/sim_service.dart';
+import '../services/auth_service.dart';
+import 'admin_login_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.onAdminChanged});
+
+  final VoidCallback? onAdminChanged;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final _gatewayPhoneController = TextEditingController();
-  final _simService = SimService();
-  final _receiveSms = ReceiveSms();
-  List<SimSlot> _slots = [];
-  SimSlot? _selected;
-  bool _smsPermission = false;
-  bool _phonePermission = false;
-  bool _notificationPermission = false;
-  bool _batteryExempt = false;
-  bool _defaultSmsHandler = false;
+  bool _isAdmin = false;
+  bool _loadingAdminState = true;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadAdminState();
   }
 
-  Future<void> _load() async {
-    final preferences = await SharedPreferences.getInstance();
-    _gatewayPhoneController.text =
-        preferences.getString('gateway_phone') ?? '+256773896818';
-    _slots = await _simService.getSimSlots();
-    final selectedId = preferences.getInt('sim_subscription_id');
-    _selected = _slots.cast<SimSlot?>().firstWhere(
-      (slot) => slot?.subscriptionId == selectedId,
-      orElse: () => _slots.isEmpty ? null : _slots.first,
-    );
-    await _refreshPermissions();
-  }
-
-  Future<void> _refreshPermissions() async {
-    final sms = await Permission.sms.status;
-    final phone = await Permission.phone.status;
-    final notification = await Permission.notification.status;
-    final battery = await Permission.ignoreBatteryOptimizations.status;
-    final defaultHandler = await _receiveSms.isDefaultSmsApp;
+  Future<void> _loadAdminState() async {
+    final isAdmin = await AuthService.isAdminSession();
     if (!mounted) return;
     setState(() {
-      _smsPermission = sms.isGranted;
-      _phonePermission = phone.isGranted;
-      _notificationPermission = notification.isGranted;
-      _batteryExempt = battery.isGranted;
-      _defaultSmsHandler = defaultHandler;
+      _isAdmin = isAdmin;
+      _loadingAdminState = false;
     });
   }
 
-  Future<void> _saveGatewayPhone() async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(
-      'gateway_phone',
-      _gatewayPhoneController.text.trim(),
+  Future<void> _openAdminLogin() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AdminLoginScreen(onAdminChanged: widget.onAdminChanged),
+      ),
     );
+    await _loadAdminState();
+    widget.onAdminChanged?.call();
+  }
+
+  Future<void> _logoutAdmin() async {
+    try {
+      await AuthService.logoutAdmin();
+      await _loadAdminState();
+      widget.onAdminChanged?.call();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Admin access disabled.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not logout admin: $e')));
+    }
   }
 
   @override
@@ -72,111 +63,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
         children: [
-          DropdownButtonFormField<SimSlot>(
-            initialValue: _selected,
-            decoration: const InputDecoration(labelText: 'Active SIM'),
-            items: _slots.map((slot) {
-              return DropdownMenuItem(
-                value: slot,
-                child: Text(slot.displayName),
-              );
-            }).toList(),
-            onChanged: (slot) async {
-              if (slot == null) return;
-              final preferences = await SharedPreferences.getInstance();
-              await preferences.setInt(
-                'sim_subscription_id',
-                slot.subscriptionId,
-              );
-              await preferences.setString('sim_display_name', slot.displayName);
-              setState(() => _selected = slot);
-            },
+          const ListTile(
+            leading: Icon(Icons.sms_outlined),
+            title: Text('SMS Gateway'),
+            subtitle: Text('Running on this device'),
           ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _gatewayPhoneController,
-            decoration: const InputDecoration(
-              labelText: 'Gateway phone',
-              hintText: '+256700000000',
+          const ListTile(
+            leading: Icon(Icons.cloud_outlined),
+            title: Text('Supabase'),
+            subtitle: Text('Connected'),
+          ),
+          const Divider(),
+          if (_loadingAdminState)
+            const ListTile(
+              leading: SizedBox(
+                height: 18,
+                width: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              title: Text('Checking admin access...'),
+            )
+          else if (_isAdmin) ...[
+            const ListTile(
+              leading: Icon(Icons.admin_panel_settings_outlined),
+              title: Text('Admin Access Enabled'),
+              subtitle: Text('You can manage units, locations, and settings.'),
             ),
-            keyboardType: TextInputType.phone,
-            onChanged: (_) => _saveGatewayPhone(),
-          ),
-          const SizedBox(height: 24),
-          Text('Permissions', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          _PermissionTile(
-            title: 'SMS',
-            granted: _smsPermission,
-            onRequest: () async {
-              await _receiveSms.requestPermission();
-              await _refreshPermissions();
-            },
-          ),
-          _PermissionTile(
-            title: 'Phone state',
-            granted: _phonePermission,
-            onRequest: () async {
-              await Permission.phone.request();
-              await _refreshPermissions();
-            },
-          ),
-          _PermissionTile(
-            title: 'Notifications',
-            granted: _notificationPermission,
-            onRequest: () async {
-              await Permission.notification.request();
-              await _refreshPermissions();
-            },
-          ),
-          _PermissionTile(
-            title: 'Battery optimization exemption',
-            granted: _batteryExempt,
-            onRequest: () async {
-              await Permission.ignoreBatteryOptimizations.request();
-              await _refreshPermissions();
-            },
-          ),
-          _PermissionTile(
-            title: 'Default SMS handler',
-            granted: _defaultSmsHandler,
-            onRequest: () async {
-              await _receiveSms.requestDefaultSmsApp();
-              await _refreshPermissions();
-            },
-          ),
+            ListTile(
+              leading: const Icon(Icons.logout),
+              title: const Text('Logout Admin'),
+              onTap: _logoutAdmin,
+            ),
+          ] else
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: const Text('Login as Admin'),
+              subtitle: const Text('Manage units, locations, and settings'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openAdminLogin,
+            ),
         ],
       ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _gatewayPhoneController.dispose();
-    super.dispose();
-  }
-}
-
-class _PermissionTile extends StatelessWidget {
-  final String title;
-  final bool granted;
-  final Future<void> Function() onRequest;
-
-  const _PermissionTile({
-    required this.title,
-    required this.granted,
-    required this.onRequest,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text(title),
-      trailing: Text(granted ? 'Granted' : 'Missing'),
-      onTap: granted ? null : onRequest,
     );
   }
 }

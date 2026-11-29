@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/polling_service.dart';
@@ -22,18 +24,41 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   String _activeSim = 'No SIM selected';
   List<Map<String, dynamic>> _activeSessions = [];
+  int _totalUsers = 0;
+  int _totalListings = 0;
+  int _totalSessions = 0;
   bool _connected = false;
   bool _loadingSessions = true;
+  bool _loadingMetrics = true;
+  String? _metricsError;
 
   @override
   void initState() {
     super.initState();
     _loadActiveSim();
+    _ensureBootAndBackgroundPermissions();
     _receiver.start().catchError((Object error) {
       AppLogger.instance.error('Could not start SMS receiver: $error');
     });
     _listenForConnectivity();
-    _refreshSessions();
+    _refreshDashboard();
+  }
+
+  Future<void> _ensureBootAndBackgroundPermissions() async {
+    if (!Platform.isAndroid) return;
+    try {
+      // RECEIVE_BOOT_COMPLETED is a normal install-time permission declared in
+      // the manifest; verify/requesting battery optimization exemption is still
+      // required on many OEM devices for reliable boot receivers and polling.
+      final batteryStatus = await Permission.ignoreBatteryOptimizations.status;
+      if (!batteryStatus.isGranted) {
+        await Permission.ignoreBatteryOptimizations.request();
+      }
+    } catch (error) {
+      AppLogger.instance.error(
+        'Could not verify background startup permissions: $error',
+      );
+    }
   }
 
   void _listenForConnectivity() {
@@ -92,6 +117,39 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _refreshMetrics() async {
+    setState(() {
+      _loadingMetrics = true;
+      _metricsError = null;
+    });
+    try {
+      final client = GatewaySupabase.client;
+      final counts = await Future.wait([
+        client.from('users').count(),
+        client.from('products').count(),
+        client.from('sessions').count(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _totalUsers = counts[0];
+        _totalListings = counts[1];
+        _totalSessions = counts[2];
+        _loadingMetrics = false;
+      });
+    } catch (error) {
+      AppLogger.instance.error('Could not load gateway metrics: $error');
+      if (!mounted) return;
+      setState(() {
+        _metricsError = error.toString();
+        _loadingMetrics = false;
+      });
+    }
+  }
+
+  Future<void> _refreshDashboard() async {
+    await Future.wait([_refreshMetrics(), _refreshSessions()]);
+  }
+
   Future<void> _loadActiveSim() async {
     final preferences = await SharedPreferences.getInstance();
     final name = preferences.getString('sim_display_name');
@@ -104,7 +162,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AgriMarket Gateway'),
+        title: const Text('BUY FROM LANGO'),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16),
@@ -116,7 +174,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _refreshSessions,
+        onRefresh: _refreshDashboard,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
@@ -128,7 +186,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _polling.isPolling ? 'Polling active' : 'Polling stopped',
+                      _polling.isPolling
+                          ? 'Gateway polling active'
+                          : 'Gateway polling stopped',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: 8),
@@ -140,6 +200,33 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 16),
+            if (_loadingMetrics)
+              const Center(child: CircularProgressIndicator())
+            else if (_metricsError != null)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.error_outline, color: Colors.red),
+                  title: const Text('Dashboard metrics unavailable'),
+                  subtitle: Text(_metricsError!),
+                ),
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _DashboardMetric(label: 'Total users', value: _totalUsers),
+                  _DashboardMetric(
+                    label: 'Total listings',
+                    value: _totalListings,
+                  ),
+                  _DashboardMetric(
+                    label: 'Active sessions',
+                    value: _totalSessions,
+                  ),
+                ],
+              ),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: () async {
@@ -195,5 +282,35 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _connectivitySubscription?.cancel();
     super.dispose();
+  }
+}
+
+class _DashboardMetric extends StatelessWidget {
+  const _DashboardMetric({required this.label, required this.value});
+
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 150,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.bodyMedium),
+              const SizedBox(height: 8),
+              Text(
+                value.toString(),
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -31,8 +31,7 @@ android {
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
-                
-                // 👇 THE FIX FOR ANDROID 6.0.1 (VIVO Y66) 👇
+
                 enableV1Signing = true
                 enableV2Signing = true
             }
@@ -44,8 +43,8 @@ android {
         applicationId = "com.fasbec.gateway"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
-        targetSdk = 34
+        minSdk = 26
+        targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
