@@ -373,3 +373,4 @@ The app defaults the stored `gateway_phone` preference to `+256773896818` on
 first launch. The value can be updated in SharedPreferences as
 `gateway_phone`; SMS routing should use the actual phone number assigned to the
 gateway device.
+"# buyfromlango-gateway-app" 
