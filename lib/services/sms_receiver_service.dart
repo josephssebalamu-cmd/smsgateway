@@ -88,10 +88,11 @@ class SmsReceiverService {
       AppLogger.instance.error('Could not read gateway phone: $error');
     }
 
+    final loggedBody = UssdEngine.redactShortcutPin(body);
     try {
       await GatewaySupabase.client.from('incoming_sms').insert({
         'sender': normalizedSender,
-        'body': body,
+        'body': loggedBody,
         'subscription_id': subscriptionId,
         'session_id': sessionId,
         'gateway_phone': gatewayPhone,
@@ -101,7 +102,8 @@ class SmsReceiverService {
     }
 
     AppLogger.instance.info(
-      'Inbound SMS from $normalizedSender: ${body.length > 60 ? '${body.substring(0, 60)}...' : body}',
+      'Inbound SMS from $normalizedSender: '
+      '${loggedBody.length > 60 ? '${loggedBody.substring(0, 60)}...' : loggedBody}',
     );
 
     final isEntry = _isEntryKeyword(body);

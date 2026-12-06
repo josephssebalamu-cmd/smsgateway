@@ -184,6 +184,66 @@
 			],
 			"isBackground": false,
 			"problemMatcher": []
+		},
+		{
+			"label": "Analyze SMS shortcut implementation",
+			"type": "shell",
+			"command": "flutter",
+			"args": [
+				"analyze",
+				"lib/services/ussd_engine.dart",
+				"test/ussd_engine_test.dart"
+			],
+			"isBackground": false,
+			"group": "build"
+		},
+		{
+			"label": "Run USSD engine tests",
+			"type": "shell",
+			"command": "flutter",
+			"args": [
+				"test",
+				"test/ussd_engine_test.dart"
+			],
+			"isBackground": false,
+			"group": "test"
+		},
+		{
+			"label": "Inspect current git changes",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"--no-pager",
+				"diff",
+				"--stat"
+			],
+			"isBackground": false
+		},
+		{
+			"label": "Inspect shortcut diff",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"--no-pager",
+				"diff",
+				"--",
+				"lib/services/ussd_engine.dart",
+				"test/ussd_engine_test.dart",
+				"lib/services/sms_receiver_service.dart"
+			],
+			"isBackground": false
+		},
+		{
+			"label": "Verify Dart analysis and tests",
+			"type": "shell",
+			"command": "cmd",
+			"args": [
+				"/d",
+				"/c",
+				"flutter analyze lib/services/ussd_engine.dart test/ussd_engine_test.dart && flutter test test/ussd_engine_test.dart; echo VERIFY_EXIT=%ERRORLEVEL%"
+			],
+			"isBackground": false,
+			"group": "test"
 		}
 	]
 }

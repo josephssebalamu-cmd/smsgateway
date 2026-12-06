@@ -18,7 +18,39 @@ class UssdEngine {
       'Reply with a number:';
 
   static final RegExp _powerCommandPattern = RegExp(
-    r'^(?:BFL|BUYFROMLANGO)\s+ADD\s+(.+)\s+([\d,]+(?:\.\d{1,2})?)\s+([A-Za-z]+)\s+([\d,]+(?:\.\d{1,2})?)\s+(.+)$',
+    r'^(?:BFL|BUYFROMLANGO)\s+(?:ADD|SELL)\s+(.+)\s+([\d,]+(?:\.\d{1,2})?)\s+([A-Za-z]+)\s+([\d,]+(?:\.\d{1,2})?)\s+(.+?)\s+(\d{4})$',
+    caseSensitive: false,
+  );
+  static final RegExp _powerCommandPrefix = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+(?:ADD|SELL)\s+',
+    caseSensitive: false,
+  );
+  static final RegExp _registrationCommandPattern = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+REGISTER\s+(.+\S)\s+(\d{4})$',
+    caseSensitive: false,
+  );
+  static final RegExp _registrationCommandPrefix = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+REGISTER(?:\s|$)',
+    caseSensitive: false,
+  );
+  static final RegExp _accountDeletePinPattern = RegExp(
+    r'^((?:BFL|BUYFROMLANGO)\s+ACCOUNT\s+DELETE\s+)(\d{4})(?=\s|$)',
+    caseSensitive: false,
+  );
+  static final RegExp _itemMutationCommandPattern = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+ITEM\s+(?:ADD|UPDATE|DELETE)\s+',
+    caseSensitive: false,
+  );
+  static final RegExp _pinResetCommandPattern = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+ACCOUNT\s+(?:PIN\s+)?RESET(?:\s+|\s*\|\s*|\s*,\s*)(\d{4})(?:\s*\|\s*|\s*,\s*|\s+)(\d{4})$',
+    caseSensitive: false,
+  );
+  static final RegExp _shortcutCommandPattern = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+(BUY|CONTACT|OFFER|ADD|SELL|COOP|COOPS|DEMAND|ACCOUNT|ITEM|ITEMS|LISTINGS|REPORT|SELECT|BACK|HELP)(?:\s+([\s\S]*))?$',
+    caseSensitive: false,
+  );
+  static final RegExp _prefixedReplyPattern = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+([\s\S]+)$',
     caseSensitive: false,
   );
 
@@ -45,6 +77,54 @@ class UssdEngine {
   bool isPowerCommand(String message) =>
       _powerCommandPattern.hasMatch(message.trim());
 
+  bool isRegistrationCommand(String message) =>
+      _registrationCommandPattern.hasMatch(message.trim());
+
+  bool isShortcutCommand(String message) =>
+      _shortcutCommandPattern.hasMatch(message.trim());
+
+  static String redactShortcutPin(String message) {
+    final trimmedMessage = message.trim();
+    if (RegExp(r'^\d{4}$').hasMatch(trimmedMessage)) {
+      return '[REDACTED]';
+    }
+    if (RegExp(r'^\d{4}\s*[|,]\s*\d{4}$').hasMatch(trimmedMessage)) {
+      return trimmedMessage.replaceAll(RegExp(r'\d{4}'), '[REDACTED]');
+    }
+    if (_registrationCommandPattern.hasMatch(trimmedMessage)) {
+      return '${trimmedMessage.substring(0, trimmedMessage.length - 4)}[REDACTED]';
+    }
+    if (_powerCommandPattern.hasMatch(trimmedMessage)) {
+      return '${trimmedMessage.substring(0, trimmedMessage.length - 4)}[REDACTED]';
+    }
+    final deleteMatch = _accountDeletePinPattern.firstMatch(trimmedMessage);
+    if (deleteMatch != null) {
+      return '${deleteMatch.group(1)}[REDACTED]'
+          '${trimmedMessage.substring(deleteMatch.end)}';
+    }
+    if (_itemMutationCommandPattern.hasMatch(trimmedMessage)) {
+      final separator = trimmedMessage.contains('|') ? '|' : ',';
+      final pin = trimmedMessage.split(separator).last.trim();
+      if (RegExp(r'^\d{4}$').hasMatch(pin)) {
+        final lastSeparator = trimmedMessage.lastIndexOf(separator);
+        if (lastSeparator >= 0) {
+          return '${trimmedMessage.substring(0, lastSeparator + 1)} [REDACTED]';
+        }
+      }
+    }
+    if (_pinResetCommandPattern.hasMatch(trimmedMessage)) {
+      final matches = RegExp(r'\d{4}').allMatches(trimmedMessage).toList();
+      var redacted = trimmedMessage;
+      for (var i = matches.length - 1; i >= 0; i--) {
+        final match = matches[i];
+        redacted =
+            '${redacted.substring(0, match.start)}[REDACTED]${redacted.substring(match.end)}';
+      }
+      return redacted;
+    }
+    return message;
+  }
+
   Future<bool> hasActiveSession(String phone) async {
     final session = await GatewaySupabase.client
         .from('sessions')
@@ -54,11 +134,39 @@ class UssdEngine {
     return session != null;
   }
 
+  Future<bool> isAccountBlocked(String phone) async {
+    final user = await _user(phone, columns: 'is_blocked');
+    return user?['is_blocked'] == true;
+  }
+
   Future<String?> process(String phone, String message) async {
+    if (await isAccountBlocked(phone)) {
+      return '⛔ This account is blocked. Contact BUY FROM LANGO support.';
+    }
     final input = message.trim();
     final powerCommand = _powerCommandPattern.firstMatch(input);
     if (powerCommand != null) {
       return _handlePowerCommand(phone, input, powerCommand);
+    }
+    if (_powerCommandPrefix.hasMatch(input)) {
+      return '❌ Use: BFL ADD NAME QTY UNIT PRICE LOCATION PIN';
+    }
+
+    if (_registrationCommandPrefix.hasMatch(input)) {
+      final registrationCommand = _registrationCommandPattern.firstMatch(input);
+      if (registrationCommand == null) {
+        return '❌ Use: BFL REGISTER FULL NAME 1234';
+      }
+      return _registerFromShortcut(phone, registrationCommand);
+    }
+
+    final shortcut = _shortcutCommandPattern.firstMatch(input);
+    if (shortcut != null) {
+      return _processShortcut(
+        phone,
+        shortcut.group(1)!.toUpperCase(),
+        shortcut.group(2)?.trim() ?? '',
+      );
     }
 
     if (isStartMessage(input)) {
@@ -75,13 +183,17 @@ class UssdEngine {
 
     final menu = session['current_menu'] as String? ?? 'MAIN_MENU';
     final context = _context(session['context_data']);
+    final dispatchInput =
+        _prefixedReplyPattern.firstMatch(input)?.group(1)?.trim() ?? input;
 
-    if (input == '0' && menu != 'MAIN_MENU') {
+    if (dispatchInput == '0' && menu != 'MAIN_MENU') {
       if (menu == 'AWAITING_PIN' || menu == 'PIN_SETUP') {
         await _saveSession(phone, 'MAIN_MENU', {});
         return mainMenu;
       }
       if (menu == 'AWAITING_DELETE_PIN' ||
+          menu == 'AWAITING_DELETE_PRODUCT_PIN' ||
+          menu == 'AWAITING_RESET_PINS' ||
           menu == 'MY_LISTINGS' ||
           menu == 'CONFIRM_DELETE_PRODUCT') {
         await _saveSession(phone, 'MY_ACCOUNT', {});
@@ -92,10 +204,700 @@ class UssdEngine {
     }
 
     try {
-      return await _dispatch(phone, menu, input, context);
+      return await _dispatch(phone, menu, dispatchInput, context);
     } catch (e) {
       return getFriendlyError('ERR_GENERIC');
     }
+  }
+
+  Future<String> _processShortcut(
+    String phone,
+    String action,
+    String arguments,
+  ) async {
+    switch (action) {
+      case 'BUY':
+        return _shortcutBuy(phone, arguments);
+      case 'CONTACT':
+        return _shortcutProductAction(phone, arguments, 'contact');
+      case 'OFFER':
+        return _shortcutProductAction(phone, arguments, 'offer');
+      case 'SELL':
+      case 'ADD':
+        return _startSellFlow(phone);
+      case 'COOP':
+      case 'COOPS':
+        return _shortcutCoop(phone, arguments);
+      case 'DEMAND':
+        return _shortcutDemand(phone, arguments);
+      case 'ACCOUNT':
+        return _shortcutAccount(phone, arguments);
+      case 'ITEM':
+        return _shortcutItem(phone, arguments);
+      case 'ITEMS':
+        return arguments.isEmpty
+            ? _startMyListings(phone)
+            : '❌ Use: BFL ITEMS.';
+      case 'REPORT':
+        return _reportShortcut(phone, arguments);
+      case 'LISTINGS':
+        if (arguments.isNotEmpty) {
+          return '❌ Use: BFL LISTINGS, then BFL SELECT NUMBER.';
+        }
+        return _startMyListings(phone);
+      case 'SELECT':
+        return _shortcutSelect(phone, arguments);
+      case 'BACK':
+        return _shortcutSelect(phone, '0');
+      case 'HELP':
+        return _shortcutHelp();
+      default:
+        return mainMenu;
+    }
+  }
+
+  Future<String> _shortcutBuy(String phone, String arguments) async {
+    if (arguments.isEmpty) {
+      await _saveSession(phone, 'BUY_SEARCH', {});
+      return '🔎 Type item name to buy:\n(e.g. maize)';
+    }
+    final fields = _pipeFields(arguments);
+    if (fields.length == 1) return _buySearch(phone, fields.single, {});
+    if (fields.length != 2 || fields.first.isEmpty) {
+      return '❌ Use: BFL BUY ITEM | QUANTITY';
+    }
+    return _shortcutProductAction(phone, '${fields.first}|${fields[1]}', 'buy');
+  }
+
+  Future<String> _shortcutProductAction(
+    String phone,
+    String arguments,
+    String action,
+  ) async {
+    final fields = _pipeFields(arguments);
+    final term = fields.isEmpty ? '' : fields.first;
+    if (term.isEmpty) {
+      await _saveSession(phone, 'BUY_SEARCH', {});
+      return '🔎 Type item name to buy:\n(e.g. maize)';
+    }
+    final value = fields.length > 1 ? fields[1] : null;
+    if (fields.length > 2 ||
+        (value != null && value.isEmpty) ||
+        (action == 'contact' && value != null)) {
+      return switch (action) {
+        'buy' => '❌ Use: BFL BUY ITEM | QUANTITY',
+        'offer' => '❌ Use: BFL OFFER ITEM | PRICE',
+        _ => '❌ Use: BFL CONTACT ITEM',
+      };
+    }
+    if (action == 'buy' && value == null) {
+      return _buySearch(phone, term, {});
+    }
+    if (action == 'offer' &&
+        value != null &&
+        _parsePositiveNumber(value) == null) {
+      return getFriendlyError('ERR_NUMBER');
+    }
+    if (action == 'buy' && _parsePositiveNumber(value!) == null) {
+      return getFriendlyError('ERR_NUMBER');
+    }
+
+    final products = await _findAvailableProducts(term);
+    if (products.isEmpty) return getFriendlyError('ERR_EMPTY');
+    if (products.length == 1) {
+      return _completeShortcutProductAction(
+        phone,
+        products.single,
+        action,
+        value,
+      );
+    }
+    final context = <String, dynamic>{
+      'buy_products': products,
+      'buy_page': 1,
+      'matching_demand': null,
+      'shortcut_action': action,
+      'shortcut_value': value,
+    };
+    await _saveSession(phone, 'BUY_RESULTS', context);
+    return '${_buildBuyResultsMenu(context)}\nReply BFL SELECT number.';
+  }
+
+  Future<String> _completeShortcutProductAction(
+    String phone,
+    Map<String, dynamic> product,
+    String action,
+    String? value,
+  ) async {
+    final productId = product['id']?.toString();
+    if (productId == null || productId.isEmpty) {
+      return getFriendlyError('ERR_EMPTY');
+    }
+    final currentProduct = await _getProduct(productId);
+    if (currentProduct == null) return getFriendlyError('ERR_EMPTY');
+    await _ensureUser(phone);
+    final context = {'selected_product_id': productId};
+    switch (action) {
+      case 'buy':
+        return _buyQuantity(phone, value!, context);
+      case 'contact':
+        return _requestSellerPhone(phone, currentProduct, context);
+      case 'offer':
+        if (value == null) {
+          await _saveSession(phone, 'BUY_NEGOTIATE_PRICE', context);
+          return 'Your offer price (UGX):';
+        }
+        return _buyNegotiatePrice(phone, value, context);
+      default:
+        return getFriendlyError('ERR_GENERIC');
+    }
+  }
+
+  Future<String> _shortcutCoop(String phone, String arguments) async {
+    if (arguments.isEmpty) {
+      await _saveSession(phone, 'COOP_MENU', {'page': 1});
+      return 'Co-operatives:\n1. View Co-operatives\n2. Register a Co-op\n0. Back';
+    }
+    final command = arguments.split(RegExp(r'\s+'));
+    final verb = command.first.toUpperCase();
+    if (verb == 'LIST' || verb == 'VIEW') {
+      return _coopMenuInput(phone, '1', {'page': 1});
+    }
+    if (verb != 'REGISTER') {
+      return '❌ Use: BFL COOP LIST or BFL COOP REGISTER NAME';
+    }
+    final details = arguments.substring(command.first.length).trim();
+    if (details.isEmpty) return _coopMenuInput(phone, '2', {});
+    final fields = _pipeFields(details);
+    if (fields.length == 1) return _coopRegName(phone, fields.single, {});
+    if (fields.length < 4 ||
+        fields.length > 6 ||
+        fields.take(4).any((e) => e.isEmpty)) {
+      return '❌ Use: BFL COOP REGISTER NAME | DISTRICT | SUBCOUNTY | PARISH | DESCRIPTION | PHONE';
+    }
+    final districts = await _loadLocationOptions('lango_districts');
+    final district = _findLocationByName(districts, fields[1]);
+    if (district == null) return getFriendlyError('ERR_LOCATION');
+    final subcounties = await _loadLocationOptions(
+      'lango_subcounties',
+      parentColumn: 'district_id',
+      parentId: district['id'],
+    );
+    final subcounty = _findLocationByName(subcounties, fields[2]);
+    if (subcounty == null) return getFriendlyError('ERR_LOCATION');
+    final parishes = await _loadLocationOptions(
+      'lango_parishes',
+      parentColumn: 'subcounty_id',
+      parentId: subcounty['id'],
+    );
+    final parish = _findLocationByName(parishes, fields[3]);
+    if (parish == null) return getFriendlyError('ERR_LOCATION');
+
+    await _ensureUser(phone);
+    await GatewaySupabase.client.from('cooperatives').insert({
+      'name': fields[0],
+      'district': district['name'],
+      'subcounty': subcounty['name'],
+      'parish': parish['name'],
+      'description': fields.length > 4 ? fields[4] : '',
+      'contact_phone': fields.length == 6 && fields[5].isNotEmpty
+          ? fields[5]
+          : phone,
+      'created_by_phone': phone,
+    });
+    await _saveSession(phone, 'MAIN_MENU', {});
+    return '✅ Co-op registered.';
+  }
+
+  Future<String> _shortcutDemand(String phone, String arguments) async {
+    if (arguments.isEmpty) {
+      await _saveSession(phone, 'BULK_MENU', {'page': 1});
+      return 'Bulk Demands:\n1. Post a Demand\n2. View Demands\n0. Back';
+    }
+    final command = arguments.split(RegExp(r'\s+'));
+    final verb = command.first.toUpperCase();
+    if (verb == 'LIST' || verb == 'VIEW') {
+      return _bulkMenuInput(phone, '2', {'page': 1});
+    }
+    if (verb != 'POST' && verb != 'ADD') {
+      return '❌ Use: BFL DEMAND LIST or BFL DEMAND POST DETAILS';
+    }
+    final details = arguments.substring(command.first.length).trim();
+    if (details.isEmpty) return _bulkMenuInput(phone, '1', {});
+    final fields = _pipeFields(details);
+    if (fields.length > 5 || fields.first.isEmpty) {
+      return '❌ Use: BFL DEMAND POST ITEM | QTY | UNIT | PRICE | DISTRICT';
+    }
+    if (fields.length > 1 &&
+        fields[1].isNotEmpty &&
+        _parsePositiveNumber(fields[1]) == null) {
+      return getFriendlyError('ERR_NUMBER');
+    }
+    if (fields.length > 2 && fields[2].isEmpty) {
+      return 'Unit?\n(e.g. KG, Bag)';
+    }
+    if (fields.length > 3 &&
+        fields[3].isNotEmpty &&
+        _parsePositiveNumber(fields[3]) == null) {
+      return getFriendlyError('ERR_NUMBER');
+    }
+    final context = <String, dynamic>{};
+    await _ensureUser(phone);
+    final productPrompt = await _bulkPostProduct(phone, fields[0], context);
+    if (fields.length == 1) return productPrompt;
+    final quantityPrompt = await _bulkPostQty(phone, fields[1], context);
+    if (fields.length == 2) return quantityPrompt;
+    final unitPrompt = await _bulkPostUnit(phone, fields[2], context);
+    if (fields.length == 3) return unitPrompt;
+    if (fields.length == 5 && fields[4].isNotEmpty) {
+      context['demand_district'] = fields[4];
+    }
+    return _bulkPostPrice(phone, fields[3], context);
+  }
+
+  Future<String> _shortcutAccount(String phone, String arguments) async {
+    final command = arguments.toUpperCase();
+    if (command.isEmpty) {
+      await _saveSession(phone, 'MY_ACCOUNT', {});
+      return _myAccountMenu();
+    }
+    if (command == 'LIST' || command == 'LISTINGS') {
+      return _startMyListings(phone);
+    }
+    if (command == 'PIN RESET' || command == 'RESET') {
+      await _saveSession(phone, 'AWAITING_RESET_PINS', {});
+      return 'Reply with current PIN, new PIN (e.g. 1234,5678):';
+    }
+    final resetMatch = _pinResetCommandPattern.firstMatch(
+      'BFL ACCOUNT ${arguments.trim()}',
+    );
+    if (resetMatch != null) {
+      return _resetAccountPin(
+        phone,
+        resetMatch.group(1)!,
+        resetMatch.group(2)!,
+      );
+    }
+    if (command == 'DELETE') {
+      await _saveSession(phone, 'AWAITING_DELETE_PIN', {});
+      return 'Enter your 4-digit PIN to delete your account:';
+    }
+    final deleteMatch = RegExp(r'^DELETE\s+(\d{4})$').firstMatch(command);
+    if (deleteMatch != null) {
+      return _confirmDeleteAccount(phone, deleteMatch.group(1)!, {});
+    }
+    if (command.startsWith('DELETE ')) {
+      return '❌ Use: BFL ACCOUNT DELETE or BFL ACCOUNT DELETE 1234';
+    }
+    return '❌ Use: BFL ACCOUNT, LISTINGS, PIN RESET, or DELETE';
+  }
+
+  Future<String> _shortcutItem(String phone, String arguments) async {
+    if (arguments.isEmpty) return _startMyListings(phone);
+    final separator = arguments.indexOf(RegExp(r'\s'));
+    final action =
+        (separator < 0 ? arguments : arguments.substring(0, separator))
+            .toUpperCase();
+    final details = separator < 0 ? '' : arguments.substring(separator).trim();
+    switch (action) {
+      case 'LIST':
+      case 'GET':
+      case 'SHOW':
+        if (details.isEmpty) return _startMyListings(phone);
+        return _shortcutReadItem(phone, details);
+      case 'ADD':
+        return _shortcutAddItem(phone, details);
+      case 'UPDATE':
+        return _shortcutUpdateItem(phone, details);
+      case 'DELETE':
+        return _shortcutDeleteItem(phone, details);
+      default:
+        return '❌ Use: BFL ITEM LIST, GET, ADD, UPDATE, or DELETE.';
+    }
+  }
+
+  Future<String> _shortcutReadItem(String phone, String id) async {
+    final productId = await _resolveOwnedItemId(phone, id);
+    if (productId == null) return '❌ Item not found in your listings.';
+    final product = await GatewaySupabase.client
+        .from('products')
+        .select(
+          'id,name,category,byproducts,quantity_kg,unit,price_per_kg,district,subcounty,ward,show_seller_number,status,price_source',
+        )
+        .eq('id', productId)
+        .eq('farmer_phone', phone)
+        .maybeSingle();
+    if (product == null) return '❌ Item not found in your listings.';
+    return [
+      '${product['name']} (${product['id']})',
+      'Category: ${product['category'] ?? ''}',
+      'Quantity: ${product['quantity_kg']} ${product['unit']}',
+      'Price: ${product['price_per_kg']} UGX',
+      'Location: ${product['ward']}, ${product['subcounty']}, ${product['district']}',
+      'Byproducts: ${product['byproducts'] ?? ''}',
+      'Show phone: ${product['show_seller_number'] == true ? 'YES' : 'NO'}',
+      'Status: ${product['status']}',
+      'Price source: ${product['price_source']}',
+    ].join('\n');
+  }
+
+  Future<String> _shortcutAddItem(String phone, String details) async {
+    final fields = _pipeFields(details);
+    if (fields.length != 13 || !_isPin(fields.last)) {
+      return '❌ Use: BFL ITEM ADD NAME | QTY | UNIT | PRICE | DISTRICT | SUBCOUNTY | PARISH | CATEGORY | BYPRODUCTS | SHOW_PHONE | PRICE_SOURCE | DESCRIPTION | PIN';
+    }
+    final quantity = _parsePositiveNumber(fields[1]);
+    final price = _parsePositiveNumber(fields[3]);
+    final showPhone = _parseShowPhone(fields[9]);
+    final priceSource = _parsePriceSource(fields[10]);
+    if (fields[0].isEmpty ||
+        quantity == null ||
+        price == null ||
+        fields[2].isEmpty ||
+        showPhone == null ||
+        priceSource == null) {
+      return '❌ Check item name, quantity, unit, price, and phone visibility.';
+    }
+    final verified = await _verifyItemPin(phone, fields.last);
+    if (verified != true) return getFriendlyError('ERR_PIN');
+    final location = await _resolveShortcutLocation(
+      fields[4],
+      fields[5],
+      fields[6],
+    );
+    if (location == null) return getFriendlyError('ERR_LOCATION');
+    final category = await GatewaySupabase.client
+        .from('listing_categories')
+        .select('id,name')
+        .ilike('name', fields[7])
+        .maybeSingle();
+    if (category == null) return '❌ Category not found.';
+    await GatewaySupabase.client.from('products').insert({
+      'farmer_phone': phone,
+      'name': fields[0],
+      'quantity_kg': quantity,
+      'unit': fields[2],
+      'price_per_kg': price,
+      'district': location['district'],
+      'subcounty': location['subcounty'],
+      'ward': location['ward'],
+      'category': category['name'],
+      'category_id': category['id'],
+      'byproducts': fields[8].isEmpty || fields[8] == '-' ? null : fields[8],
+      'show_seller_number': showPhone,
+      'price_source': priceSource,
+      'description': fields[11],
+      'status': 'available',
+    });
+    return '✅ Item added.';
+  }
+
+  Future<String> _shortcutUpdateItem(String phone, String details) async {
+    final fields = _pipeFields(details);
+    if (fields.length != 4 ||
+        fields[0].isEmpty ||
+        fields[1].isEmpty ||
+        fields[2].isEmpty ||
+        !_isPin(fields[3])) {
+      return '❌ Use: BFL ITEM UPDATE ID | FIELD | VALUE | PIN';
+    }
+    final verified = await _verifyItemPin(phone, fields[3]);
+    if (verified != true) return getFriendlyError('ERR_PIN');
+    final productId = await _resolveOwnedItemId(phone, fields[0]);
+    if (productId == null) return '❌ Item not found in your listings.';
+    final product = await _ownedItem(phone, productId);
+    if (product == null) return '❌ Item not found in your listings.';
+    final update = await _itemUpdate(fields[1], fields[2]);
+    if (update == null) {
+      return '❌ Fields: NAME, QTY, UNIT, PRICE, LOCATION, CATEGORY, BYPRODUCTS, SHOW_PHONE, STATUS, PRICE_SOURCE.';
+    }
+    await GatewaySupabase.client
+        .from('products')
+        .update(update)
+        .eq('id', productId)
+        .eq('farmer_phone', phone);
+    return '✅ Item updated.';
+  }
+
+  Future<String> _shortcutDeleteItem(String phone, String details) async {
+    final fields = _pipeFields(details);
+    if (fields.length != 2 || fields[0].isEmpty || !_isPin(fields[1])) {
+      return '❌ Use: BFL ITEM DELETE NUMBER | PIN';
+    }
+    final verified = await _verifyItemPin(phone, fields[1]);
+    if (verified != true) return getFriendlyError('ERR_PIN');
+    final productId = await _resolveOwnedItemId(phone, fields[0]);
+    if (productId == null) {
+      return '❌ Item not found in your listings.';
+    }
+    await _deleteOwnedItem(phone, productId);
+    return '✅ Item deleted.';
+  }
+
+  Future<String> _reportShortcut(String phone, String arguments) async {
+    final fields = _pipeFields(arguments);
+    if (fields.length != 2 || fields[1].isEmpty || fields[1].length > 240) {
+      return '❌ Use: BFL REPORT ITEM ID | REASON or BFL REPORT ACCOUNT PHONE | REASON';
+    }
+    final target = fields[0].split(RegExp(r'\s+'));
+    if (target.length != 2 || target[1].isEmpty) {
+      return '❌ Use: BFL REPORT ITEM ID | REASON or BFL REPORT ACCOUNT PHONE | REASON';
+    }
+
+    final targetType = target[0].toUpperCase();
+    String? targetPhone;
+    String? productId;
+    if (targetType == 'ITEM' && _isUuid(target[1])) {
+      final product = await GatewaySupabase.client
+          .from('products')
+          .select('id,farmer_phone')
+          .eq('id', target[1])
+          .maybeSingle();
+      if (product == null) return '❌ Listing not found.';
+      productId = product['id'].toString();
+      targetPhone = product['farmer_phone']?.toString();
+    } else if (targetType == 'ACCOUNT') {
+      targetPhone = _normalizeReportPhone(target[1]);
+      if (targetPhone == null) return '❌ Enter a valid account phone number.';
+      if (targetPhone == phone) return '❌ You cannot report your own account.';
+      final user = await _user(targetPhone, columns: 'phone');
+      if (user == null) return '❌ Account not found.';
+    } else {
+      return '❌ Report an item by ID or an account by phone number.';
+    }
+    if (targetPhone == phone) {
+      return targetType == 'ITEM'
+          ? '❌ You cannot report your own listing.'
+          : '❌ You cannot report your own account.';
+    }
+
+    await GatewaySupabase.client.from('moderation_reports').insert({
+      'target_type': targetType.toLowerCase(),
+      'target_product_id': productId,
+      'target_phone': targetPhone,
+      'reported_by_phone': phone,
+      'reason': fields[1],
+    });
+    return '✅ Report submitted for admin review.';
+  }
+
+  String? _normalizeReportPhone(String value) {
+    final input = value.trim();
+    if (!RegExp(r'^[+0-9()\s-]+$').hasMatch(input)) return null;
+    final digits = input.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 9 || digits.length > 15) return null;
+    if (input.startsWith('+')) return '+$digits';
+    if (digits.startsWith('00')) return '+${digits.substring(2)}';
+    if (digits.startsWith('0')) return '+256${digits.substring(1)}';
+    if (digits.startsWith('256')) return '+$digits';
+    return '+256$digits';
+  }
+
+  Future<String?> _resolveOwnedItemId(String phone, String locator) async {
+    final normalized = locator.trim();
+    if (_isUuid(normalized)) {
+      return await _ownedItem(phone, normalized) == null ? null : normalized;
+    }
+    final index = int.tryParse(normalized);
+    if (index == null || index < 1) return null;
+    final session = await GatewaySupabase.client
+        .from('sessions')
+        .select('current_menu,context_data')
+        .eq('phone', phone)
+        .maybeSingle();
+    if (session == null || session['current_menu'] != 'MY_LISTINGS') {
+      return null;
+    }
+    final context = _context(session['context_data']);
+    final ids = ((context['my_listings'] as List<dynamic>?) ?? const [])
+        .map((id) => id.toString())
+        .toList();
+    if (index > ids.length) return null;
+    final id = ids[index - 1];
+    return await _ownedItem(phone, id) == null ? null : id;
+  }
+
+  Future<Map<String, dynamic>?> _ownedItem(String phone, String id) async {
+    final row = await GatewaySupabase.client
+        .from('products')
+        .select('id')
+        .eq('id', id)
+        .eq('farmer_phone', phone)
+        .maybeSingle();
+    return row == null ? null : Map<String, dynamic>.from(row);
+  }
+
+  Future<void> _deleteOwnedItem(String phone, String id) async {
+    await GatewaySupabase.client.from('orders').delete().eq('product_id', id);
+    await GatewaySupabase.client
+        .from('products')
+        .delete()
+        .eq('id', id)
+        .eq('farmer_phone', phone);
+  }
+
+  Future<bool?> _verifyItemPin(String phone, String pin) async {
+    final user = await _user(phone, columns: 'pin');
+    if (user == null || user['pin'] == null) return null;
+    final result = await GatewaySupabase.client.rpc(
+      'verify_market_pin',
+      params: {'p_phone': phone, 'p_pin': pin},
+    );
+    return result is bool ? result : null;
+  }
+
+  Future<Map<String, dynamic>?> _itemUpdate(String field, String value) async {
+    switch (field.trim().toUpperCase()) {
+      case 'NAME':
+        return value.trim().isEmpty ? null : {'name': value.trim()};
+      case 'QTY':
+      case 'QUANTITY':
+        final quantity = _parsePositiveNumber(value);
+        return quantity == null ? null : {'quantity_kg': quantity};
+      case 'UNIT':
+        return value.trim().isEmpty ? null : {'unit': value.trim()};
+      case 'PRICE':
+        final price = _parsePositiveNumber(value);
+        return price == null ? null : {'price_per_kg': price};
+      case 'LOCATION':
+        final locationParts = value.split(',').map((part) => part.trim());
+        if (locationParts.length != 3 ||
+            locationParts.any((part) => part.isEmpty)) {
+          return null;
+        }
+        final location = await _resolveShortcutLocation(
+          locationParts.elementAt(0),
+          locationParts.elementAt(1),
+          locationParts.elementAt(2),
+        );
+        return location == null
+            ? null
+            : {
+                'district': location['district'],
+                'subcounty': location['subcounty'],
+                'ward': location['ward'],
+              };
+      case 'CATEGORY':
+        final category = await GatewaySupabase.client
+            .from('listing_categories')
+            .select('id,name')
+            .ilike('name', value.trim())
+            .maybeSingle();
+        return category == null
+            ? null
+            : {'category': category['name'], 'category_id': category['id']};
+      case 'BYPRODUCTS':
+        return {
+          'byproducts': value.trim().isEmpty || value.trim() == '-'
+              ? null
+              : value.trim(),
+        };
+      case 'SHOW_PHONE':
+        final showPhone = _parseShowPhone(value);
+        return showPhone == null ? null : {'show_seller_number': showPhone};
+      case 'STATUS':
+        final status = value.trim().toLowerCase();
+        return const {'available', 'sold'}.contains(status)
+            ? {'status': status}
+            : null;
+      case 'PRICE_SOURCE':
+        final source = _parsePriceSource(value);
+        return source == null ? null : {'price_source': source};
+      case 'DESCRIPTION':
+        return {'description': value.trim()};
+      default:
+        return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _resolveShortcutLocation(
+    String district,
+    String subcounty,
+    String parish,
+  ) async {
+    final resolved = await GatewaySupabase.client.rpc(
+      'resolve_lango_location',
+      params: {'input_text': '$district, $subcounty, $parish'},
+    );
+    return _resolvedLocation(resolved);
+  }
+
+  bool? _parseShowPhone(String value) {
+    switch (value.trim().toUpperCase()) {
+      case 'YES':
+      case 'Y':
+      case '1':
+        return true;
+      case 'NO':
+      case 'N':
+      case '0':
+        return false;
+      default:
+        return null;
+    }
+  }
+
+  String? _parsePriceSource(String value) {
+    final source = value.trim().toLowerCase();
+    return switch (source) {
+      'farmgate' => 'Farmgate',
+      'wholesale' => 'Wholesale',
+      'retail' => 'Retail',
+      _ => null,
+    };
+  }
+
+  bool _isUuid(String value) => RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  ).hasMatch(value);
+
+  Future<String> _shortcutSelect(String phone, String selection) async {
+    if (selection.isEmpty) return '❌ Use: BFL SELECT NUMBER';
+    final session = await GatewaySupabase.client
+        .from('sessions')
+        .select('current_menu,context_data')
+        .eq('phone', phone)
+        .maybeSingle();
+    if (session == null) return mainMenu;
+    final menu = session['current_menu'] as String? ?? 'MAIN_MENU';
+    final context = _context(session['context_data']);
+    if (selection == '0' && menu != 'MAIN_MENU') {
+      if (menu == 'AWAITING_PIN' || menu == 'PIN_SETUP') {
+        await _saveSession(phone, 'MAIN_MENU', {});
+        return mainMenu;
+      }
+      if (menu == 'AWAITING_DELETE_PIN' ||
+          menu == 'AWAITING_DELETE_PRODUCT_PIN' ||
+          menu == 'AWAITING_RESET_PINS' ||
+          menu == 'MY_LISTINGS' ||
+          menu == 'CONFIRM_DELETE_PRODUCT') {
+        await _saveSession(phone, 'MY_ACCOUNT', {});
+        return _myAccountMenu();
+      }
+      await _saveSession(phone, 'MAIN_MENU', {});
+      return mainMenu;
+    }
+    return _dispatch(phone, menu, selection, context);
+  }
+
+  String _shortcutHelp() => SmsFormatter.enforceLimit(
+    'BFL BUY ITEM | QTY\n'
+    'BFL CONTACT ITEM / OFFER ITEM | PRICE\n'
+    'BFL SELL NAME QTY UNIT PRICE LOCATION PIN\n'
+    'BFL COOP LIST / REGISTER NAME\n'
+    'BFL DEMAND LIST / POST ITEM|QTY|UNIT|PRICE\n'
+    'BFL ACCOUNT DELETE PIN / PIN RESET OLD,NEW\n'
+    'BFL ITEM LIST/GET/ADD/UPDATE/DELETE\n'
+    'BFL REPORT ITEM/ACCOUNT ID | REASON\n'
+    'BFL SELECT NUMBER',
+  );
+
+  List<String> _pipeFields(String value) {
+    final normalized = value.trim();
+    if (normalized.isEmpty) return <String>[];
+    final separator = normalized.contains('|') ? '|' : ',';
+    return normalized.split(separator).map((field) => field.trim()).toList();
   }
 
   Future<String> _dispatch(
@@ -121,6 +923,8 @@ class UssdEngine {
         return _buyShopfrontPaginated(phone, input, context);
       case 'SELL_CATEGORY':
         return _sellCategory(phone, input, context);
+      case 'SELL_PIN':
+        return _sellPin(phone, input);
       case 'SELL_ITEM_NAME':
         return _sellItemName(phone, input, context);
       case 'SELL_BYPRODUCTS':
@@ -177,8 +981,12 @@ class UssdEngine {
         return _myListingsInput(phone, input, context);
       case 'CONFIRM_DELETE_PRODUCT':
         return _confirmDeleteProduct(phone, input, context);
+      case 'AWAITING_DELETE_PRODUCT_PIN':
+        return _deleteProductWithPin(phone, input, context);
       case 'AWAITING_DELETE_PIN':
         return _confirmDeleteAccount(phone, input, context);
+      case 'AWAITING_RESET_PINS':
+        return _completePinReset(phone, input);
       case 'AWAITING_PIN':
         return _authenticate(phone, input, context);
       case 'PIN_SETUP':
@@ -213,10 +1021,13 @@ class UssdEngine {
   }
 
   Future<void> _ensureUser(String phone) async {
-    await GatewaySupabase.client.from('users').upsert({
-      'phone': phone,
-      'role': 'user',
-    }, onConflict: 'phone');
+    await GatewaySupabase.client
+        .from('users')
+        .upsert(
+          {'phone': phone, 'role': 'user'},
+          onConflict: 'phone',
+          ignoreDuplicates: true,
+        );
   }
 
   Future<String> _mainMenuInput(String phone, String input) async {
@@ -249,18 +1060,7 @@ class UssdEngine {
     final term = input.trim();
     if (term.isEmpty) return '🔎 Type item name to buy:\n(e.g. maize)';
 
-    final rows = await GatewaySupabase.client
-        .from('products')
-        .select(
-          'id,name,quantity_kg,price_per_kg,unit,status,category,category_id,farmer_phone,ward,subcounty,district,show_seller_number',
-        )
-        .eq('status', 'available')
-        .ilike('name', '%$term%')
-        .order('category')
-        .order('name')
-        .limit(30);
-
-    final products = rows.cast<Map<String, dynamic>>();
+    final products = await _findAvailableProducts(term);
     final user = await _user(phone, columns: 'district');
     final district = user?['district']?.toString();
     var demandQuery = GatewaySupabase.client
@@ -290,6 +1090,22 @@ class UssdEngine {
     context['matching_demand'] = matchingDemand;
     await _saveSession(phone, 'BUY_RESULTS', context);
     return _buildBuyResultsMenu(context);
+  }
+
+  Future<List<Map<String, dynamic>>> _findAvailableProducts(String term) async {
+    final rows = await GatewaySupabase.client
+        .from('products')
+        .select(
+          'id,name,quantity_kg,price_per_kg,unit,status,category,category_id,farmer_phone,ward,subcounty,district,show_seller_number,farmer:users!products_farmer_phone_fkey!inner(is_blocked)',
+        )
+        .eq('status', 'available')
+        .eq('is_blocked', false)
+        .eq('farmer.is_blocked', false)
+        .ilike('name', '%$term%')
+        .order('category')
+        .order('name')
+        .limit(30);
+    return rows.cast<Map<String, dynamic>>();
   }
 
   String _buildBuyResultsMenu(Map<String, dynamic> context) {
@@ -375,6 +1191,15 @@ class UssdEngine {
     final product = products[idx];
     final id = product['id']?.toString();
     if (id == null) return getFriendlyError('ERR_EMPTY');
+    final shortcutAction = context['shortcut_action']?.toString();
+    if (shortcutAction != null) {
+      return _completeShortcutProductAction(
+        phone,
+        product,
+        shortcutAction,
+        context['shortcut_value']?.toString(),
+      );
+    }
     await _saveSession(phone, 'BUY_ACTION', {'selected_product_id': id});
     return _formatBuyActionMenu(product);
   }
@@ -394,11 +1219,14 @@ class UssdEngine {
   }
 
   String _formatBuyActionMenu(Map<String, dynamic> product) {
+    final id = product['id']?.toString() ?? '';
     final name = _short(product['name']?.toString() ?? 'Item', 15);
     final qty = _fmtQty((product['quantity_kg'] as num?)?.toDouble() ?? 0);
     final unit = _short(product['unit']?.toString() ?? 'KG', 4);
     final price = _fmtMoney((product['price_per_kg'] as num?)?.toDouble() ?? 0);
-    return 'Found:\n$name $qty$unit @$price\n1. Buy\n2. Offer\n3. Phone\n4. Shop\n0. Back';
+    return SmsFormatter.enforceLimit(
+      'Found:\n$name $qty$unit @$price\nID: $id\n1. Buy\n2. Offer\n3. Phone\n4. Shop\n0. Back',
+    );
   }
 
   String _formatSelectedActionMenu(String name) {
@@ -410,9 +1238,11 @@ class UssdEngine {
     final row = await GatewaySupabase.client
         .from('products')
         .select(
-          'id,farmer_phone,name,quantity_kg,price_per_kg,unit,status,show_seller_number,category,category_id,ward,subcounty,district,byproducts',
+          'id,farmer_phone,name,quantity_kg,price_per_kg,unit,status,show_seller_number,category,category_id,ward,subcounty,district,byproducts,farmer:users!products_farmer_phone_fkey!inner(is_blocked)',
         )
         .eq('id', id)
+        .eq('is_blocked', false)
+        .eq('farmer.is_blocked', false)
         .maybeSingle();
     return row == null ? null : Map<String, dynamic>.from(row);
   }
@@ -432,6 +1262,7 @@ class UssdEngine {
       await _saveSession(phone, 'MAIN_MENU', {});
       return getFriendlyError('ERR_EMPTY');
     }
+    await _ensureUser(phone);
 
     switch (input) {
       case '1':
@@ -586,9 +1417,11 @@ class UssdEngine {
     }
     final rows = await GatewaySupabase.client
         .from('products')
-        .select('id')
+        .select('id,farmer:users!products_farmer_phone_fkey!inner(is_blocked)')
         .eq('farmer_phone', sellerPhone)
         .eq('status', 'available')
+        .eq('is_blocked', false)
+        .eq('farmer.is_blocked', false)
         .order('created_at', ascending: false);
     final ids = rows
         .cast<Map<String, dynamic>>()
@@ -623,8 +1456,12 @@ class UssdEngine {
     final pageIds = ids.sublist(start, end);
     final rows = await GatewaySupabase.client
         .from('products')
-        .select('id,name,price_per_kg,quantity_kg,unit')
-        .inFilter('id', pageIds);
+        .select(
+          'id,name,price_per_kg,quantity_kg,unit,farmer:users!products_farmer_phone_fkey!inner(is_blocked)',
+        )
+        .inFilter('id', pageIds)
+        .eq('is_blocked', false)
+        .eq('farmer.is_blocked', false);
     final byId = {
       for (final row in rows.cast<Map<String, dynamic>>())
         row['id'].toString(): row,
@@ -685,6 +1522,14 @@ class UssdEngine {
 
   // --- SELL (dynamic categories) ---
   Future<String> _startSellFlow(String phone) async {
+    await _saveSession(phone, 'SELL_PIN', {});
+    return 'Enter your 4-digit PIN to create a listing:';
+  }
+
+  Future<String> _sellPin(String phone, String input) async {
+    if (!_isPin(input)) return getFriendlyError('ERR_PIN');
+    final verified = await _verifyItemPin(phone, input);
+    if (verified != true) return getFriendlyError('ERR_PIN');
     await _ensureUser(phone);
     final rows = await GatewaySupabase.client
         .from('listing_categories')
@@ -1253,13 +2098,15 @@ class UssdEngine {
     final price = _parsePositiveNumber(input);
     if (price == null) return getFriendlyError('ERR_NUMBER');
     final user = await _user(phone, columns: 'district');
+    final district =
+        context['demand_district']?.toString() ?? user?['district']?.toString();
     await GatewaySupabase.client.from('bulk_demands').insert({
       'buyer_phone': phone,
       'product_name': context['demand_product'],
       'quantity': context['demand_qty'],
       'unit': context['demand_unit'],
       'target_price': price,
-      'district': user?['district'],
+      'district': district,
       'status': 'active',
     });
     await _saveSession(phone, 'MAIN_MENU', {});
@@ -1317,7 +2164,7 @@ class UssdEngine {
 
   // --- MY ACCOUNT ---
   String _myAccountMenu() =>
-      'My Account:\n1. My Listings\n2. Delete Account\n0. Back';
+      'My Account:\n1. My Listings\n2. Delete Account\n3. Reset PIN\n0. Back';
 
   Future<String> _myAccountInput(String phone, String input) async {
     switch (input) {
@@ -1331,6 +2178,9 @@ class UssdEngine {
         }
         await _saveSession(phone, 'AWAITING_DELETE_PIN', {});
         return '⚠️ This removes all your listings.\nEnter 4-digit PIN to confirm:';
+      case '3':
+        await _saveSession(phone, 'AWAITING_RESET_PINS', {});
+        return 'Reply with current PIN, new PIN (e.g. 1234,5678):';
       default:
         return _myAccountMenu();
     }
@@ -1341,7 +2191,6 @@ class UssdEngine {
         .from('products')
         .select('id')
         .eq('farmer_phone', phone)
-        .eq('status', 'available')
         .order('created_at', ascending: false);
     final ids = rows
         .cast<Map<String, dynamic>>()
@@ -1351,7 +2200,7 @@ class UssdEngine {
         .toList();
     if (ids.isEmpty) {
       await _saveSession(phone, 'MY_ACCOUNT', {});
-      return '❌ No active listings.\n0. Back';
+      return '❌ No listings found.\n0. Back';
     }
     final totalPages = ids.length <= 3 ? 1 : ((ids.length - 1) ~/ 3) + 1;
     final context = <String, dynamic>{
@@ -1455,15 +2304,24 @@ class UssdEngine {
     }
     final productId = context['delete_product_id']?.toString();
     if (productId == null || productId.isEmpty) return _startMyListings(phone);
-    await GatewaySupabase.client
-        .from('orders')
-        .delete()
-        .eq('product_id', productId);
-    await GatewaySupabase.client
-        .from('products')
-        .delete()
-        .eq('id', productId)
-        .eq('farmer_phone', phone);
+    await _saveSession(phone, 'AWAITING_DELETE_PRODUCT_PIN', context);
+    return 'Enter your 4-digit PIN to delete this listing:';
+  }
+
+  Future<String> _deleteProductWithPin(
+    String phone,
+    String input,
+    Map<String, dynamic> context,
+  ) async {
+    if (!_isPin(input)) return getFriendlyError('ERR_PIN');
+    final verified = await _verifyItemPin(phone, input);
+    if (verified != true) return getFriendlyError('ERR_PIN');
+    final productId = context['delete_product_id']?.toString();
+    if (productId == null || await _ownedItem(phone, productId) == null) {
+      await _saveSession(phone, 'MY_ACCOUNT', {});
+      return '❌ Item not found in your listings.';
+    }
+    await _deleteOwnedItem(phone, productId);
     await _saveSession(phone, 'MY_ACCOUNT', {});
     return '✅ Deleted.\n1. My Listings\n2. Delete Account\n0. Back';
   }
@@ -1512,6 +2370,39 @@ class UssdEngine {
     await GatewaySupabase.client.from('sessions').delete().eq('phone', phone);
     await GatewaySupabase.client.from('users').delete().eq('phone', phone);
     return '✅ Account deleted.';
+  }
+
+  Future<String> _completePinReset(String phone, String input) async {
+    final pins = _pipeFields(input);
+    if (pins.length != 2 || !_isPin(pins[0]) || !_isPin(pins[1])) {
+      return '❌ Reply with current PIN, new PIN (e.g. 1234,5678):';
+    }
+    return _resetAccountPin(phone, pins[0], pins[1]);
+  }
+
+  Future<String> _resetAccountPin(
+    String phone,
+    String oldPin,
+    String newPin,
+  ) async {
+    if (!_isPin(oldPin) || !_isPin(newPin)) {
+      return '❌ Use: BFL ACCOUNT PIN RESET 1234,5678';
+    }
+    if (oldPin == newPin) {
+      await _saveSession(phone, 'MY_ACCOUNT', {});
+      return '❌ New PIN must be different from the current PIN.';
+    }
+    final verified = await GatewaySupabase.client.rpc(
+      'verify_market_pin',
+      params: {'p_phone': phone, 'p_pin': oldPin},
+    );
+    if (verified != true) return getFriendlyError('ERR_PIN');
+    await GatewaySupabase.client.rpc(
+      'reset_market_pin',
+      params: {'p_phone': phone, 'p_old_pin': oldPin, 'p_new_pin': newPin},
+    );
+    await _saveSession(phone, 'MY_ACCOUNT', {});
+    return '✅ PIN reset successfully.';
   }
 
   // --- Registration/auth helpers ---
@@ -1672,6 +2563,42 @@ class UssdEngine {
     return '✅ Registered successfully.';
   }
 
+  Future<String> _registerFromShortcut(
+    String phone,
+    RegExpMatch command,
+  ) async {
+    final name = command.group(1)?.trim();
+    final pin = command.group(2);
+    if (name == null || name.isEmpty || pin == null || !_isPin(pin)) {
+      return '❌ Use: BFL REGISTER FULL NAME 1234';
+    }
+
+    final existingUser = await _user(phone, columns: 'phone');
+    if (existingUser != null) {
+      return '❌ This phone is already registered.';
+    }
+
+    final pinHash = await GatewaySupabase.client.rpc(
+      'hash_market_pin',
+      params: {'p_pin': pin},
+    );
+    if (pinHash is! String || !pinHash.startsWith(r'$2')) {
+      return getFriendlyError('ERR_GENERIC');
+    }
+    await GatewaySupabase.client.rpc(
+      'register_lango_user',
+      params: {
+        'p_phone': phone,
+        'p_name': name,
+        'p_pin_hash': pinHash,
+        'p_district': null,
+        'p_subcounty': null,
+        'p_ward': null,
+      },
+    );
+    return '✅ Registered successfully.';
+  }
+
   Future<String> _beginLocationFlow(
     String phone,
     String menu,
@@ -1687,6 +2614,9 @@ class UssdEngine {
 
   // --- Seller reply handling ---
   Future<String?> handleSellerReply(String sellerPhone, String message) async {
+    if (await isAccountBlocked(sellerPhone)) {
+      return '⛔ This account is blocked. Contact BUY FROM LANGO support.';
+    }
     final input = message.trim();
     final lower = input.toLowerCase();
     if (input != '1' && !lower.startsWith('reply 1')) return null;
@@ -1764,15 +2694,10 @@ class UssdEngine {
     String raw,
     RegExpMatch match,
   ) async {
-    final session = await GatewaySupabase.client
-        .from('sessions')
-        .select('current_menu')
-        .eq('phone', phone)
-        .maybeSingle();
-    if (session != null && session['current_menu'] != 'MAIN_MENU') {
-      await _saveSession(phone, 'AWAITING_PIN', {'pending_power_command': raw});
-      return 'Enter 4-digit PIN:';
-    }
+    final pin = match.group(6);
+    if (pin == null || !_isPin(pin)) return '❌ Enter a 4-digit PIN.';
+    final verified = await _verifyItemPin(phone, pin);
+    if (verified != true) return getFriendlyError('ERR_PIN');
     return _insertPowerListing(phone, match);
   }
 
@@ -1800,6 +2725,7 @@ class UssdEngine {
     await _ensureUser(phone);
     await GatewaySupabase.client.from('products').insert({
       'farmer_phone': phone,
+      'source': 'sms',
       'category': _categoryForUnit(unit),
       'name': name,
       'byproducts': null,
@@ -1859,6 +2785,19 @@ class UssdEngine {
     final options = _locationOptions(context);
     if (index == null || index < 1 || index > options.length) return null;
     return options[index - 1];
+  }
+
+  Map<String, dynamic>? _findLocationByName(
+    List<Map<String, dynamic>> options,
+    String name,
+  ) {
+    final normalized = name.trim().toLowerCase();
+    for (final option in options) {
+      if (option['name']?.toString().trim().toLowerCase() == normalized) {
+        return option;
+      }
+    }
+    return null;
   }
 
   String _numberedOptions(String prompt, List<Map<String, dynamic>> options) {

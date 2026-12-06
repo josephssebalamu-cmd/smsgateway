@@ -46,8 +46,10 @@ class _MessagesScreenState extends State<MessagesScreen>
       final products = await GatewaySupabase.client
           .from('products')
           .select(
-            'id,category,name,byproducts,quantity_kg,price_per_kg,unit,ward,subcounty,district,status,farmer_phone',
+            'id,category,name,byproducts,quantity_kg,price_per_kg,unit,ward,subcounty,district,status,farmer_phone,farmer:users!products_farmer_phone_fkey!inner(is_blocked)',
           )
+          .eq('is_blocked', false)
+          .eq('farmer.is_blocked', false)
           .order('name')
           .limit(100);
       if (!mounted) return;

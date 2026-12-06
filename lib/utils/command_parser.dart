@@ -20,15 +20,16 @@ class CommandError extends CommandResult {
 }
 
 class CommandParser {
+  static final RegExp _gatewayPrefix = RegExp(
+    r'^(?:BFL|BUYFROMLANGO)\s+',
+    caseSensitive: false,
+  );
+
   static CommandResult? parse(String raw) {
     final text = raw.trim();
-    if (!RegExp(r'^SGW\s+', caseSensitive: false).hasMatch(text)) {
-      return null;
-    }
+    if (!_gatewayPrefix.hasMatch(text)) return null;
 
-    final command = text
-        .replaceFirst(RegExp(r'^SGW\s+', caseSensitive: false), '')
-        .trim();
+    final command = text.replaceFirst(_gatewayPrefix, '').trim();
     if (command.isEmpty) {
       return CommandError('ERR Empty command. Send HELP.');
     }

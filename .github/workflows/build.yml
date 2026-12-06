@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
-name: Build split-per-ABI release APK
+name: Build release APK
 
 "on":
   push:
@@ -65,8 +65,8 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build split-per-ABI APK
-        run: flutter build apk --release --split-per-abi --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_SERVICE_ROLE_KEY="$SUPABASE_SERVICE_ROLE_KEY"
+      - name: Build universal release APK
+        run: flutter build apk --release --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_SERVICE_ROLE_KEY="$SUPABASE_SERVICE_ROLE_KEY"
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
