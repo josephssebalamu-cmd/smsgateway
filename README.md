@@ -166,6 +166,7 @@ Migrations in `supabase/migrations/` create and evolve the database.
 | `010_default_lango_registration_location.sql` | Defaults omitted registration location fields to `Lango` |
 | `011_marketplace_moderation.sql` | Adds report intake, moderation status fields, and the Realtime publication entry |
 | `012_reset_market_pin.sql` | Adds secure PIN verification and replacement for registered accounts |
+| `013_settings_realtime.sql` | Enables Realtime updates for Admin platform settings |
 
 Important tables and functions include:
 
@@ -216,6 +217,7 @@ the migrations in this order:
 010_default_lango_registration_location.sql
 011_marketplace_moderation.sql
 012_reset_market_pin.sql
+013_settings_realtime.sql
 ```
 
 Use Supabase CLI migration deployment if Supabase CLI is configured, or apply

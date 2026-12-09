@@ -38,7 +38,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     try {
       final row = await GatewaySupabase.client
           .from('users')
-          .select('id,username,role')
+          .select('username,role')
           .eq('username', username)
           .eq('password', password)
           .eq('role', 'admin')

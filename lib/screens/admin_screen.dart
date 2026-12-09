@@ -504,7 +504,6 @@ class _SettingsTab extends StatelessWidget {
       await GatewaySupabase.client.from('settings').upsert({
         'key': key,
         'value': result,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
       if (context.mounted) _showSuccess(context, 'Setting updated.');
     } catch (e) {
@@ -969,7 +968,8 @@ class _ModerationTab extends StatelessWidget {
               trailing: IconButton(
                 tooltip: 'Review report',
                 icon: const Icon(Icons.gavel),
-                onPressed: report['status'] == 'open' ||
+                onPressed:
+                    report['status'] == 'open' ||
                         (report['status'] == 'actioned' &&
                             report['target_type'] == 'account')
                     ? () => _chooseAction(context, report)
