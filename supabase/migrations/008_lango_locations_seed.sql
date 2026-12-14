@@ -1,18 +1,18 @@
--- Lango sub-region seed for the current public.lango_* schema.
--- Districts, subcounties, and supplied ward/parish rows are idempotent.
+-- Lango sub-region seed for public.districts, public.subcounties, and public.wards.
+-- District, subcounty, and ward rows are idempotent.
 
-insert into public.lango_districts (name)
+insert into public.districts (name)
 select seed.name
 from (values
   ('Alebtong'), ('Amolatar'), ('Amuria'), ('Apac'), ('Dokolo'),
   ('Kaberamaido'), ('Kole'), ('Kwania'), ('Lira'), ('Otuke'), ('Oyam')
 ) as seed(name)
 where not exists (
-  select 1 from public.lango_districts district
+  select 1 from public.districts district
   where district.name = seed.name
 );
 
-insert into public.lango_subcounties (district_id, name)
+insert into public.subcounties (district_id, name)
 select district.id, seed.name
 from (values
   ('Alebtong','Alebtong Town Council'),('Alebtong','Adwir'),('Alebtong','Amugu'),
@@ -49,15 +49,15 @@ from (values
   ('Oyam','Ngai'),('Oyam','Kamdini'),('Oyam','Aduku'),('Oyam','Otwal'),
   ('Oyam','Myene'),('Oyam','Oyam')
 ) as seed(district_name, name)
-join public.lango_districts district
+join public.districts district
   on district.name = seed.district_name
 where not exists (
-  select 1 from public.lango_subcounties subcounty
+  select 1 from public.subcounties subcounty
   where subcounty.district_id = district.id
     and subcounty.name = seed.name
 );
 
-insert into public.lango_parishes (subcounty_id, name)
+insert into public.wards (subcounty_id, name)
 select subcounty.id, seed.name
 from (values
   ('Lira','Lira City','Adyel Ward'),('Lira','Lira City','Central Ward'),
@@ -84,13 +84,13 @@ from (values
   ('Oyam','Oyam Town Council','Central'),('Oyam','Aber','Aber'),('Oyam','Iceme','Iceme'),
   ('Oyam','Minakulu','Minakulu'),('Oyam','Ngai','Ngai'),('Oyam','Kamdini','Kamdini')
 ) as seed(district_name, subcounty_name, name)
-join public.lango_districts district
+join public.districts district
   on district.name = seed.district_name
-join public.lango_subcounties subcounty
+join public.subcounties subcounty
   on subcounty.district_id = district.id
  and subcounty.name = seed.subcounty_name
 where not exists (
-  select 1 from public.lango_parishes parish
-  where parish.subcounty_id = subcounty.id
-    and parish.name = seed.name
+  select 1 from public.wards ward
+  where ward.subcounty_id = subcounty.id
+    and ward.name = seed.name
 );

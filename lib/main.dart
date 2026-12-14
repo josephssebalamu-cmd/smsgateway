@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,10 +17,12 @@ Future<void> main() async {
 
   // Auto-start the polling service on boot/launch so queued outbound SMS
   // messages are processed immediately.
-  try {
-    await PollingService.instance.start();
-  } catch (e) {
-    debugPrint('Failed to start polling service: $e');
+  if (!kIsWeb) {
+    try {
+      await PollingService.instance.start();
+    } catch (e) {
+      debugPrint('Failed to start polling service: $e');
+    }
   }
 
   final preferences = await SharedPreferences.getInstance();

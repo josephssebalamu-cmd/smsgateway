@@ -5,6 +5,23 @@ import '../supabase_client.dart';
 class AuthService {
   static const String adminFlagKey = 'is_admin';
 
+  Future<bool> verifyAdminPassword({
+    required String username,
+    required String password,
+  }) async {
+    final verified = await GatewaySupabase.client.rpc(
+      'verify_admin_password',
+      params: {
+        'p_username': username,
+        'p_password': password,
+      },
+    );
+    if (verified == true) {
+      await setAdminFlag(true);
+    }
+    return verified == true;
+  }
+
   Future<bool> isAdmin(String phone) async {
     final row = await GatewaySupabase.client
         .from('users')

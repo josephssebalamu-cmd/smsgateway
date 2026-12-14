@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_background/flutter_background.dart';
 import 'package:telephony/telephony.dart';
 
@@ -22,6 +23,7 @@ class PollingService {
   final Telephony _telephony = Telephony.instance;
 
   Future<bool> start() async {
+    if (kIsWeb) return false;
     if (isPolling) return true;
     final initialized = await FlutterBackground.initialize(
       androidConfig: const FlutterBackgroundAndroidConfig(
@@ -45,6 +47,7 @@ class PollingService {
   }
 
   Future<void> stop() async {
+    if (kIsWeb) return;
     _timer?.cancel();
     _timer = null;
     isPolling = false;

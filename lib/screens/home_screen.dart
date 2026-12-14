@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -36,16 +36,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadActiveSim();
-    _ensureBootAndBackgroundPermissions();
-    _receiver.start().catchError((Object error) {
-      AppLogger.instance.error('Could not start SMS receiver: $error');
-    });
+    if (!kIsWeb) {
+      _ensureBootAndBackgroundPermissions();
+      _receiver.start().catchError((Object error) {
+        AppLogger.instance.error('Could not start SMS receiver: $error');
+      });
+    }
     _listenForConnectivity();
     _refreshDashboard();
   }
 
   Future<void> _ensureBootAndBackgroundPermissions() async {
-    if (!Platform.isAndroid) return;
+    if (kIsWeb) return;
     try {
       // RECEIVE_BOOT_COMPLETED is a normal install-time permission declared in
       // the manifest; verify/requesting battery optimization exemption is still

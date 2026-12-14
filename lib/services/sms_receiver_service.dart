@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:telephony/telephony.dart';
@@ -29,6 +30,7 @@ class SmsReceiverService {
   final _uuid = const Uuid();
 
   Future<void> start() async {
+    if (kIsWeb) return;
     if (_isListening) return;
     _telephony.listenIncomingSms(
       onNewMessage: (SmsMessage message) {

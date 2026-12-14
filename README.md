@@ -180,7 +180,7 @@ Important tables and functions include:
 - `cooperatives` - cooperative profiles and locations
 - `bulk_demands` - buyer bulk-demand posts
 - `moderation_reports` - item/account reports and admin review actions
-- `units`, `lango_districts`, `lango_subcounties`, `lango_parishes`, `settings`
+- `units`, `districts`, `subcounties`, `wards`, `settings`
 - `claim_outbound_sms` - atomically claims queue batches for processing
 - `register_lango_user`, `hash_market_pin`, and `verify_market_pin` - PIN
   registration and verification

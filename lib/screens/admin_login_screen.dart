@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../supabase_client.dart';
+import '../services/auth_service.dart';
 import 'admin_screen.dart';
 
 class AdminLoginScreen extends StatefulWidget {
@@ -36,22 +35,17 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 
     setState(() => _submitting = true);
     try {
-      final row = await GatewaySupabase.client
-          .from('users')
-          .select('username,role')
-          .eq('username', username)
-          .eq('password', password)
-          .eq('role', 'admin')
-          .maybeSingle();
+      final verified = await AuthService().verifyAdminPassword(
+        username: username,
+        password: password,
+      );
 
-      if (row == null) {
+      if (!verified) {
         if (!mounted) return;
         _showError('Invalid Admin Credentials');
         return;
       }
 
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setBool('is_admin', true);
       widget.onAdminChanged?.call();
 
       if (!mounted) return;
@@ -100,6 +94,10 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                 const SizedBox(height: 24),
                 TextField(
                   controller: _usernameController,
+                  autofillHints: const [AutofillHints.username],
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.text,
                   decoration: const InputDecoration(
                     labelText: 'Username',
                     border: OutlineInputBorder(),
@@ -110,6 +108,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                 const SizedBox(height: 16),
                 TextField(
                   controller: _passwordController,
+                  autofillHints: const [AutofillHints.password],
                   decoration: InputDecoration(
                     labelText: 'Password',
                     border: const OutlineInputBorder(),

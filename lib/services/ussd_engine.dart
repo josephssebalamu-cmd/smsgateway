@@ -375,18 +375,18 @@ class UssdEngine {
         fields.take(4).any((e) => e.isEmpty)) {
       return '❌ Use: BFL COOP REGISTER NAME | DISTRICT | SUBCOUNTY | PARISH | DESCRIPTION | PHONE';
     }
-    final districts = await _loadLocationOptions('lango_districts');
+    final districts = await _loadLocationOptions('districts');
     final district = _findLocationByName(districts, fields[1]);
     if (district == null) return getFriendlyError('ERR_LOCATION');
     final subcounties = await _loadLocationOptions(
-      'lango_subcounties',
+      'subcounties',
       parentColumn: 'district_id',
       parentId: district['id'],
     );
     final subcounty = _findLocationByName(subcounties, fields[2]);
     if (subcounty == null) return getFriendlyError('ERR_LOCATION');
     final parishes = await _loadLocationOptions(
-      'lango_parishes',
+      'wards',
       parentColumn: 'subcounty_id',
       parentId: subcounty['id'],
     );
@@ -1695,7 +1695,7 @@ class UssdEngine {
     }
     context['district'] = district['name'];
     final subcounties = await _loadLocationOptions(
-      'lango_subcounties',
+      'subcounties',
       parentColumn: 'district_id',
       parentId: district['id'],
     );
@@ -1716,7 +1716,7 @@ class UssdEngine {
     }
     context['subcounty'] = subcounty['name'];
     final parishes = await _loadLocationOptions(
-      'lango_parishes',
+      'wards',
       parentColumn: 'subcounty_id',
       parentId: subcounty['id'],
     );
@@ -1923,7 +1923,7 @@ class UssdEngine {
     }
     context['district'] = district['name'];
     final subcounties = await _loadLocationOptions(
-      'lango_subcounties',
+      'subcounties',
       parentColumn: 'district_id',
       parentId: district['id'],
     );
@@ -1944,7 +1944,7 @@ class UssdEngine {
     }
     context['subcounty'] = subcounty['name'];
     final parishes = await _loadLocationOptions(
-      'lango_parishes',
+      'wards',
       parentColumn: 'subcounty_id',
       parentId: subcounty['id'],
     );
@@ -2497,7 +2497,7 @@ class UssdEngine {
     }
     context['district'] = district['name'];
     final subcounties = await _loadLocationOptions(
-      'lango_subcounties',
+      'subcounties',
       parentColumn: 'district_id',
       parentId: district['id'],
     );
@@ -2518,7 +2518,7 @@ class UssdEngine {
     }
     context['subcounty'] = subcounty['name'];
     final parishes = await _loadLocationOptions(
-      'lango_parishes',
+      'wards',
       parentColumn: 'subcounty_id',
       parentId: subcounty['id'],
     );
@@ -2605,7 +2605,7 @@ class UssdEngine {
     Map<String, dynamic> context, {
     required String prompt,
   }) async {
-    final districts = await _loadLocationOptions('lango_districts');
+    final districts = await _loadLocationOptions('districts');
     if (districts.isEmpty) return getFriendlyError('ERR_LOCATION');
     context['location_options'] = districts;
     await _saveSession(phone, menu, context);

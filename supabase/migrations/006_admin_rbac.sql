@@ -12,24 +12,22 @@ create table if not exists public.settings (
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.lango_districts (
-  id uuid primary key default gen_random_uuid(),
-  name text not null,
-  created_at timestamptz not null default now()
+create table if not exists public.districts (
+  id bigint generated always as identity primary key,
+  name text not null unique,
+  subregion text not null default 'Lango'
 );
 
-create table if not exists public.lango_subcounties (
-  id uuid primary key default gen_random_uuid(),
-  district_id uuid not null references public.lango_districts(id) on delete cascade,
-  name text not null,
-  created_at timestamptz not null default now()
+create table if not exists public.subcounties (
+  id bigint generated always as identity primary key,
+  district_id bigint not null references public.districts(id) on delete cascade,
+  name text not null
 );
 
-create table if not exists public.lango_parishes (
-  id uuid primary key default gen_random_uuid(),
-  subcounty_id uuid not null references public.lango_subcounties(id) on delete cascade,
-  name text not null,
-  created_at timestamptz not null default now()
+create table if not exists public.wards (
+  id bigint generated always as identity primary key,
+  subcounty_id bigint not null references public.subcounties(id) on delete cascade,
+  name text not null
 );
 
 insert into public.settings (key, value)

@@ -178,7 +178,7 @@ class _LocationsTab extends StatelessWidget {
 
   Stream<List<Map<String, dynamic>>> _districtsStream() {
     return GatewaySupabase.client
-        .from('lango_districts')
+        .from('districts')
         .stream(primaryKey: ['id'])
         .order('name');
   }
@@ -193,7 +193,7 @@ class _LocationsTab extends StatelessWidget {
     );
     if (name == null) return;
     try {
-      await GatewaySupabase.client.from('lango_districts').insert({
+      await GatewaySupabase.client.from('districts').insert({
         'name': name,
       });
       if (context.mounted) _showSuccess(context, 'District added.');
@@ -205,9 +205,9 @@ class _LocationsTab extends StatelessWidget {
   Future<void> _deleteDistrict(BuildContext context, String id) async {
     try {
       await GatewaySupabase.client
-          .from('lango_districts')
+          .from('districts')
           .delete()
-          .eq('id', id);
+          .eq('id', int.tryParse(id) ?? id);
       if (context.mounted) _showSuccess(context, 'District deleted.');
     } catch (e) {
       if (context.mounted) _showError(context, 'Could not delete district: $e');
@@ -284,10 +284,11 @@ class _SubcountiesScreen extends StatelessWidget {
   final String districtName;
 
   Stream<List<Map<String, dynamic>>> _stream() {
+    final parentId = int.tryParse(districtId) ?? districtId;
     return GatewaySupabase.client
-        .from('lango_subcounties')
+        .from('subcounties')
         .stream(primaryKey: ['id'])
-        .eq('district_id', districtId)
+        .eq('district_id', parentId)
         .order('name');
   }
 
@@ -301,9 +302,9 @@ class _SubcountiesScreen extends StatelessWidget {
     );
     if (name == null) return;
     try {
-      await GatewaySupabase.client.from('lango_subcounties').insert({
+      await GatewaySupabase.client.from('subcounties').insert({
         'name': name,
-        'district_id': districtId,
+        'district_id': int.tryParse(districtId) ?? districtId,
       });
       if (context.mounted) _showSuccess(context, 'Subcounty added.');
     } catch (e) {
@@ -314,9 +315,9 @@ class _SubcountiesScreen extends StatelessWidget {
   Future<void> _delete(BuildContext context, String id) async {
     try {
       await GatewaySupabase.client
-          .from('lango_subcounties')
+          .from('subcounties')
           .delete()
-          .eq('id', id);
+          .eq('id', int.tryParse(id) ?? id);
       if (context.mounted) _showSuccess(context, 'Subcounty deleted.');
     } catch (e) {
       if (context.mounted) {
@@ -367,7 +368,7 @@ class _SubcountiesScreen extends StatelessWidget {
                   Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) =>
-                          _ParishesScreen(subcountyId: id, subcountyName: name),
+                          _WardsScreen(subcountyId: id, subcountyName: name),
                     ),
                   );
                 },
@@ -384,8 +385,8 @@ class _SubcountiesScreen extends StatelessWidget {
   }
 }
 
-class _ParishesScreen extends StatelessWidget {
-  const _ParishesScreen({
+class _WardsScreen extends StatelessWidget {
+  const _WardsScreen({
     required this.subcountyId,
     required this.subcountyName,
   });
@@ -394,46 +395,52 @@ class _ParishesScreen extends StatelessWidget {
   final String subcountyName;
 
   Stream<List<Map<String, dynamic>>> _stream() {
+    final parentId = int.tryParse(subcountyId) ?? subcountyId;
     return GatewaySupabase.client
-        .from('lango_parishes')
+        .from('wards')
         .stream(primaryKey: ['id'])
-        .eq('subcounty_id', subcountyId)
+        .eq('subcounty_id', parentId)
         .order('name');
   }
 
   Future<void> _add(BuildContext context) async {
     final name = await _promptForText(
       context,
-      title: 'Add Parish',
-      label: 'Parish name',
+      title: 'Add Ward',
+      label: 'Ward name',
       confirmLabel: 'Add',
       maxLength: 20,
     );
     if (name == null) return;
     try {
-      await GatewaySupabase.client.from('lango_parishes').insert({
+      await GatewaySupabase.client.from('wards').insert({
         'name': name,
-        'subcounty_id': subcountyId,
+        'subcounty_id': int.tryParse(subcountyId) ?? subcountyId,
       });
-      if (context.mounted) _showSuccess(context, 'Parish added.');
+      if (context.mounted) _showSuccess(context, 'Ward added.');
     } catch (e) {
-      if (context.mounted) _showError(context, 'Could not add parish: $e');
+      if (context.mounted) _showError(context, 'Could not add ward: $e');
     }
   }
 
   Future<void> _delete(BuildContext context, String id) async {
     try {
-      await GatewaySupabase.client.from('lango_parishes').delete().eq('id', id);
-      if (context.mounted) _showSuccess(context, 'Parish deleted.');
+      await GatewaySupabase.client
+          .from('wards')
+          .delete()
+          .eq('id', int.tryParse(id) ?? id);
+      if (context.mounted) _showSuccess(context, 'Ward deleted.');
     } catch (e) {
-      if (context.mounted) _showError(context, 'Could not delete parish: $e');
+      if (context.mounted) {
+        _showError(context, 'Could not delete ward: $e');
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Parishes - $subcountyName')),
+      appBar: AppBar(title: Text('Wards - $subcountyName')),
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: _stream(),
         builder: (context, snapshot) {
@@ -446,7 +453,7 @@ class _ParishesScreen extends StatelessWidget {
           final items = snapshot.data!;
           if (items.isEmpty) {
             return const Center(
-              child: Text('No parishes yet. Tap + to add one.'),
+              child: Text('No wards yet. Tap + to add one.'),
             );
           }
           return ListView.builder(
